@@ -28,8 +28,9 @@ Eval("Chart AI", {
     })),
   task: async (tc) => {
     const res = await runAgent({
-      model: openai("gpt-5.4-mini"),
+      model: openai.chat("gpt-5.4-mini"),
       messages: buildMessages(tc),
+      env: process.env,
       canvasState: {} as Parameters<typeof runAgent>[0]["canvasState"],
     });
     return { text: res.text, elements: res.elements };

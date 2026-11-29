@@ -3,3 +3,4 @@
 
 OPENAI_API_KEY=your-openai-api-key-here
 BRAINTRUST_API_KEY=your-braintrust-api-key-here
+TAVILY_API_KEY=

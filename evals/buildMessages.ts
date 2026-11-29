@@ -43,7 +43,7 @@ export function buildMessages(tc: GoldenTestCase): ModelMessage[] {
         {
           type: "tool-call",
           toolCallId: callId,
-          toolName: "generateDiagram",
+          toolName: "addElements",
           input: { elements: tc.seed.elements },
         },
       ],
@@ -54,10 +54,10 @@ export function buildMessages(tc: GoldenTestCase): ModelMessage[] {
         {
           type: "tool-result",
           toolCallId: callId,
-          toolName: "generateDiagram",
+          toolName: "addElements",
           output: {
             type: "json",
-            value: { elements: tc.seed.elements as never },
+            value: { added: tc.seed.elements.length },
           },
         },
       ],

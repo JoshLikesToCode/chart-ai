@@ -1,4 +1,5 @@
-import { tools } from "../src/tools";
+import { buildTools } from "../src/tools";
+import { extractElements } from "../src/agent-core";
 import { SYSTEM_PROMPT } from "../src/system-prompt";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, stepCountIs } from "ai";
@@ -16,23 +17,13 @@ async function runTestCase(testCase: TestCase): Promise<EvalResult> {
   const start = Date.now();
   try {
     const res = await generateText({
-      model: openai("gpt-5.4-mini"),
+      model: openai.chat("gpt-5.4-mini"),
       system: SYSTEM_PROMPT,
       prompt: testCase.input,
-      tools,
+      tools: buildTools(process.env),
       stopWhen: stepCountIs(5), // 5 is an ambigious value here
     });
-    const elements: unknown[] = [];
-    for (const step of res.steps) {
-      for (const toolResult of step.toolResults ?? []) {
-        if (toolResult.toolName === "generateDiagram") {
-          const output = toolResult.output as any;
-          if (Array.isArray(output?.elements)) {
-            elements.push(...output.elements);
-          }
-        }
-      }
-    }
+    const elements = extractElements(res.steps);
     return {
       testCaseId: testCase.id,
       input: testCase.input,
