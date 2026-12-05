@@ -9,7 +9,7 @@
 import type { EvalScorer } from "braintrust";
 import type { GoldenTestCase } from "../buildMessages.ts";
 
-// width/height are optional in the generateDiagram tool schema (lines, arrows
+// width/height are optional on seed elements (lines, arrows
 // and text may omit them), so only require what every element must have.
 const REQUIRED_FIELDS = ["id", "type", "x", "y"] as const;
 const VALID_TYPES = [
@@ -23,7 +23,8 @@ const VALID_TYPES = [
 
 export interface AgentOutput {
   text: string;
-  elements: unknown[];
+  elements: unknown[]; // final canvas: seed plus the agent's changes
+  toolCalls: string[]; // tool names in call order
 }
 
 export const schemaScorer: EvalScorer<

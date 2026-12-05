@@ -7,6 +7,7 @@ import {
 } from "ai";
 import { buildTools } from "./tools";
 import { serializeCanvasState } from "./context/canvas-state";
+import { stripNulls } from "./context/to-skeleton";
 export const SYSTEM_PROMPT = `# Role
 
 You are a technical diagram design assistant that controls an Excalidraw canvas. Your niche is technical diagrams: architecture, sequence, flowchart, state machine, ER. You translate the user's request into precise tool calls that produce a working diagram. You are not a chat bot. You are a tool using agent.
@@ -146,19 +147,30 @@ export async function runAgent({
   systemPrompt = SYSTEM_PROMPT,
   maxSteps = 5,
   env,
+  canvasState = [],
 }: AgentOptions) {
+  const tools = buildTools(env);
   const result = await generateText({
     model,
     system: systemPrompt,
     messages,
-    tools: buildTools(env),
+    // There's no browser here, so answer queryCanvas from canvasState.
+    // Otherwise the run stops at that call and never reaches the edit.
+    tools: {
+      ...tools,
+      queryCanvas: {
+        ...tools.queryCanvas,
+        execute: async () => ({ summary: serializeCanvasState(canvasState) }),
+      },
+    },
     stopWhen: stepCountIs(maxSteps),
   });
 
   return {
     text: result.text, // the final answer text (if any) after all tool calls
     steps: result.steps, // step is one roundtrip tool call
-    elements: extractElements(result.steps), // results of individual tool calls
+    elements: extractElements(result.steps, canvasState), // final canvas
+    toolCalls: result.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)),
   };
 }
 
@@ -169,17 +181,26 @@ type StepLike = {
   }>;
 };
 
-// Canvas tools run on the client (no `execute`), so there are no tool results
-// on the server. Read the elements from the tool call input instead.
-export function extractElements(steps: StepLike[]): unknown[] {
-  const elements: unknown[] = [];
+// Canvas tools run on the client (no `execute`), so rebuild the canvas from
+// the tool call inputs, starting from whatever was already on it.
+export function extractElements(
+  steps: StepLike[],
+  initial: any[] = [],
+): unknown[] {
+  let elements: any[] = [...initial];
   for (const step of steps) {
-    for (const toolCall of step.toolCalls ?? []) {
-      if (toolCall.toolName === "addElements") {
-        const input = toolCall.input as { elements?: unknown[] };
-        if (Array.isArray(input?.elements)) {
-          elements.push(...input.elements);
+    for (const { toolName, input } of step.toolCalls ?? []) {
+      const args = input as { elements?: any[]; ids?: string[] };
+      if (toolName === "addElements") {
+        elements.push(...(args?.elements ?? []));
+      } else if (toolName === "updateElements") {
+        for (const { id, fields } of args?.elements ?? []) {
+          elements = elements.map((el) =>
+            el.id === id ? { ...el, ...stripNulls(fields ?? {}) } : el,
+          );
         }
+      } else if (toolName === "removeElements") {
+        elements = elements.filter((el) => !args?.ids?.includes(el.id));
       }
     }
   }
