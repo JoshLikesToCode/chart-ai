@@ -1,6 +1,9 @@
 import type { EvalScorer } from "braintrust";
 import type { AgentOutput } from "./schema";
 import type { GoldenTestCase } from "../buildMessages";
+import { needsArrows } from "./needs";
+
+const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond"]);
 
 export const boundArrowsScorer: EvalScorer<
   GoldenTestCase,
@@ -13,25 +16,33 @@ export const boundArrowsScorer: EvalScorer<
     (expected?.seed?.elements as { id?: string }[] | undefined)?.map((e) => e.id),
   );
 
-  // Build a set of every id present in the output. We check binding targets
-  // against this set: if an arrow points at an id we've never seen, the
-  // binding is broken.
+  // Binding targets must be SHAPES. Pointing at an arrow, a text label or
+  // an id that doesn't exist is a broken binding.
   const ids = new Set(
     elements
-      .map((el) => (typeof el?.id === "string" ? el.id : null))
-      .filter(Boolean) as string[],
+      .filter((el) => SHAPE_TYPES.has(el?.type as string))
+      .map((el) => el.id)
+      .filter((id): id is string => typeof id === "string"),
   );
 
   const arrows = elements.filter(
     (el) => el?.type === "arrow" && !seeded.has(el.id),
   );
-  if (arrows.length === 0) return null;
+  if (arrows.length === 0) {
+    // Not drawing arrows is a failure when the case asks for them
+    if (!needsArrows(expected)) return null;
+    return {
+      name: "BoundArrows",
+      score: 0,
+      metadata: { reason: "case requires arrows but none were added" },
+    };
+  }
 
   let bound = 0;
   const broken: string[] = [];
   for (const arrow of arrows) {
-    // Both endpoints must be present AND must reference an id we know about.
-    // Either condition failing counts as a broken arrow.
+    // Both endpoints must be present, on shapes we know about, and on two
+    // DIFFERENT shapes (an arrow from a shape to itself connects nothing).
     const start = arrow.startBinding as
       { elementId?: string } | null | undefined;
     const end = arrow.endBinding as { elementId?: string } | null | undefined;
@@ -39,7 +50,8 @@ export const boundArrowsScorer: EvalScorer<
       start?.elementId &&
       end?.elementId &&
       ids.has(start.elementId) &&
-      ids.has(end.elementId)
+      ids.has(end.elementId) &&
+      start.elementId !== end.elementId
     );
     if (ok) bound += 1;
     else broken.push(typeof arrow.id === "string" ? arrow.id : "(no id)");

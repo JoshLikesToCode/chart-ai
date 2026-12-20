@@ -1,6 +1,7 @@
 import type { EvalScorer } from "braintrust";
 import type { AgentOutput } from "./schema";
 import type { GoldenTestCase } from "../buildMessages";
+import { needsArrows } from "./needs";
 
 // Words that strongly imply the user wants a connected graph. We look for
 // these in the prompt before deciding the scorer applies. If you find a
@@ -16,9 +17,13 @@ export const connectivityScorer: EvalScorer<
   GoldenTestCase,
   AgentOutput,
   GoldenTestCase
-> = ({ output, input }) => {
+> = ({ output, input, expected }) => {
   const prompt = (input?.input ?? "").toLowerCase();
-  if (!CONNECTED_HINTS.test(prompt)) return null;
+  // Modify cases start with unbound seed arrows, so the prompt wording alone
+  // (e.g. "rename the Process box") must not trigger this. Judge them only
+  // when the case asks for new connections.
+  const applies = input?.seed ? needsArrows(expected) : CONNECTED_HINTS.test(prompt);
+  if (!applies) return null;
 
   const elements = (output.elements ?? []) as Record<string, unknown>[];
   const shapes = elements.filter(
@@ -43,7 +48,7 @@ export const connectivityScorer: EvalScorer<
     // Only count arrows whose BOTH endpoints land on shapes we know about.
     // Floating arrows don't contribute to connectivity (they can't, there's
     // nothing to connect to).
-    if (!start || !end) continue;
+    if (!start || !end || start === end) continue;
     if (adj.has(start) && adj.has(end)) {
       adj.get(start)!.add(end);
       adj.get(end)!.add(start);

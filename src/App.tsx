@@ -11,6 +11,7 @@ import Canvas from "./components/Canvas";
 import ChatPanel from "./components/chat/ChatPanel";
 import { serializeCanvasState } from "./context/canvas-state";
 import { stripNulls, toSkeletons } from "./context/to-skeleton";
+import { findOverlaps } from "./context/overlaps";
 import "./App.css";
 
 const sessionId = crypto.randomUUID();
@@ -77,7 +78,8 @@ export default function App() {
         api.scrollToContent(nxt, { fitToContent: true });
         addToolOutput({
           toolCallId: toolCall.toolCallId,
-          output: { added: newOnes.length }, // tell the LLM we added x amount of new elements
+          // tell the LLM how many we added, and which ones collide so it can fix them
+          output: { added: newOnes.length, overlaps: findOverlaps(nxt) },
         });
         return;
       }
@@ -87,7 +89,7 @@ export default function App() {
         const nxt = api.getSceneElements().map((el) => {
           const fields = byId.get(el.id);
           return fields && Object.keys(fields).length > 0
-            ? newElementWith(el, stripNulls(fields))
+            ? newElementWith(el, stripNulls(fields as any))
             : el;
         });
         api.updateScene({

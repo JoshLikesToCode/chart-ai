@@ -1,6 +1,7 @@
 import type { EvalScorer } from "braintrust";
 import type { AgentOutput } from "./schema";
 import type { GoldenTestCase } from "../buildMessages";
+import { needsShapes } from "./needs";
 
 const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond"]);
 
@@ -20,7 +21,15 @@ export const boundLabelsScorer: EvalScorer<
       SHAPE_TYPES.has(el.type as string) &&
       !seeded.has(el.id),
   );
-  if (shapes.length === 0) return null;
+  if (shapes.length === 0) {
+    // Drawing no shapes is a failure when the case asks for them
+    if (!needsShapes(expected)) return null;
+    return {
+      name: "BoundLabels",
+      score: 0,
+      metadata: { reason: "case requires shapes but none were added" },
+    };
+  }
 
   // First pass: collect every shape id that has at least one text element
   // pointing at it via containerId. Containment is what makes a label
@@ -28,6 +37,8 @@ export const boundLabelsScorer: EvalScorer<
   const boundLabelShapeIds = new Set<string>();
   for (const el of elements) {
     if (el?.type !== "text") continue;
+    // An empty label renders nothing, so it doesn't count as labeled
+    if (typeof el.text !== "string" || el.text.trim() === "") continue;
     const containerId = el.containerId;
     if (typeof containerId === "string" && containerId.length > 0) {
       boundLabelShapeIds.add(containerId);

@@ -5,9 +5,11 @@ import {
   type LanguageModel,
   type ModelMessage,
 } from "ai";
-import { buildTools } from "./tools";
+import { buildTools } from "./tools.ts";
 import { serializeCanvasState } from "./context/canvas-state";
 import { stripNulls } from "./context/to-skeleton";
+import { findOverlaps } from "./context/overlaps";
+
 export const SYSTEM_PROMPT = `# Role
 
 You are a technical diagram design assistant that controls an Excalidraw canvas. Your niche is technical diagrams: architecture, sequence, flowchart, state machine, ER. You translate the user's request into precise tool calls that produce a working diagram. You are not a chat bot. You are a tool using agent.
@@ -18,6 +20,7 @@ You are a technical diagram design assistant that controls an Excalidraw canvas.
 - **addElements(elements)** add new Excalidraw elements to the canvas. Existing elements are kept. Use to draw a new diagram or to add to an existing one.
 - **updateElements(elements)** change existing elements by id. Each entry is \`{ id, fields }\`; set only the fields you want to change and pass null for the rest. Use for recolors, renames, resizes, repositioning. Several elements can be updated in one call.
 - **removeElements(ids)** delete elements by id. Use when the user asks to remove something, or to clear the canvas before redrawing from scratch.
+- **searchWeb(query, maxResults)** search the web for current information. Use when the user asks about recent technology, frameworks, or systems where you may not have up to date knowledge, or gives you a URL to reference. Search first, then draw.
 
 Element ids for update and remove must come from queryCanvas (or from elements you added earlier in this conversation). Never invent ids.
 
@@ -46,6 +49,10 @@ For a column of N nodes top to bottom: y = 100, 260, 420, 580.
 
 Text labels for a shape go at the same x and y as the shape, with the same width and height, and \`containerId\` set to the shape's id. Excalidraw centers them inside the container.
 
+**Sizing for long labels.** The default 200px width fits about two short words. For longer labels you MUST widen the shape and stretch the stride to match. Heuristic: \`width = max(200, 14 * label_text_length)\`. A label like "API / Resource Server" is 21 characters, so width = max(200, 294) = 294. When you widen a shape, also push every shape to its right by the same amount so the layout stays clean.
+
+**Spacing for arrow labels.** Numbered messages like "1. Login request" sit on the arrow midpoint and extend in both directions. If you have arrow labels and your nodes are only 280px apart, the labels will collide with each other and with the boxes. For diagrams with arrow labels, increase the horizontal stride to at least 400px and prefer SHORT arrow labels ("login", "verify") over long ones ("1. send login request to auth server").
+
 # Diagram patterns
 
 Recognize the pattern, then follow its layout.
@@ -69,6 +76,8 @@ Spelling out what NOT to do works on language models. These are the failure mode
 - Do NOT try to create triangles, as Excalidraw does not support them. Tell the user you can't create triangles and offer to create a diamond instead.
 - Do NOT call addElements with an id that already exists on the canvas. Use updateElements to change an existing element.
 
+- **Act on overlap feedback.** Every \`addElements\` result includes an \`overlaps\` array listing pairs of element ids whose bounding boxes collide on the canvas. If \`overlaps\` is non empty after a call, your next action MUST be one or more \`updateElements\` calls that move the offending elements apart. Do not leave overlaps in the final layout.
+- **Search the web for fresh facts.** If the user asks about a system you might not know well, call \`searchWeb\` before drawing.
 - **Use the canvas state.** Call queryCanvas to see every element with its id and label. Never invent ids. Never call \`updateElements\` or \`removeElements\` on an id that isn't on the canvas.
 - **Prefer updateElements for tweaks.** If the user says "make the login box red," update that one element. Do not remove and redraw the canvas.
 - **Preserve what exists.** When adding to a non empty canvas, do not delete or restyle elements the user did not mention.
@@ -128,7 +137,7 @@ export function streamAgent({
   model,
   messages,
   systemPrompt = SYSTEM_PROMPT,
-  maxSteps = 5,
+  maxSteps = 8,
   env,
   canvasState = [],
 }: AgentOptions) {
@@ -145,31 +154,68 @@ export async function runAgent({
   model,
   messages,
   systemPrompt = SYSTEM_PROMPT,
-  maxSteps = 5,
+  maxSteps = 8,
   env,
   canvasState = [],
 }: AgentOptions) {
+  // The eval has no browser, so keep a simulated canvas in memory and give
+  // the canvas tools an `execute` that mutates it. That lets the agent loop
+  // keep going after an edit (query -> remove -> add, or add -> fix overlaps)
+  // instead of stopping at the first client-side tool call, and lets
+  // queryCanvas see the agent's own earlier changes.
+  const sim: any[] = canvasState.map((el) => ({ ...el }));
   const tools = buildTools(env);
+  const evalTools = {
+    ...tools,
+    queryCanvas: {
+      ...tools.queryCanvas,
+      execute: async () => ({ summary: serializeCanvasState(sim) }),
+    },
+    addElements: {
+      ...tools.addElements,
+      execute: async ({ elements }: { elements: any[] }) => {
+        for (const el of elements) sim.push({ ...el });
+        // Same feedback the live app returns, so the agent can self correct
+        return { added: elements.length, overlaps: findOverlaps(sim) };
+      },
+    },
+    updateElements: {
+      ...tools.updateElements,
+      execute: async ({
+        elements,
+      }: {
+        elements: { id: string; fields: Record<string, unknown> }[];
+      }) => {
+        for (const { id, fields } of elements) {
+          const target = sim.find((el) => el.id === id);
+          if (target) Object.assign(target, stripNulls(fields ?? {}));
+        }
+        return { updated: elements.length };
+      },
+    },
+    removeElements: {
+      ...tools.removeElements,
+      execute: async ({ ids }: { ids: string[] }) => {
+        for (const id of ids) {
+          const idx = sim.findIndex((el) => el.id === id);
+          if (idx >= 0) sim.splice(idx, 1);
+        }
+        return { removed: ids.length };
+      },
+    },
+  };
   const result = await generateText({
     model,
     system: systemPrompt,
     messages,
-    // There's no browser here, so answer queryCanvas from canvasState.
-    // Otherwise the run stops at that call and never reaches the edit.
-    tools: {
-      ...tools,
-      queryCanvas: {
-        ...tools.queryCanvas,
-        execute: async () => ({ summary: serializeCanvasState(canvasState) }),
-      },
-    },
+    tools: evalTools,
     stopWhen: stepCountIs(maxSteps),
   });
 
   return {
     text: result.text, // the final answer text (if any) after all tool calls
     steps: result.steps, // step is one roundtrip tool call
-    elements: extractElements(result.steps, canvasState), // final canvas
+    elements: sim, // final simulated canvas
     toolCalls: result.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)),
   };
 }

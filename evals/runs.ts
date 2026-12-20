@@ -1,4 +1,4 @@
-import { buildTools } from "../src/tools";
+import { buildTools } from "../src/tools.ts";
 import { extractElements } from "../src/agent-core";
 import { SYSTEM_PROMPT } from "../src/system-prompt";
 import { createOpenAI } from "@ai-sdk/openai";

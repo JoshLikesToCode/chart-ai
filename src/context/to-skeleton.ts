@@ -10,14 +10,16 @@ const SHAPES = new Set(["rectangle", "ellipse", "diamond"]);
 const LINEAR = new Set(["arrow", "line"]);
 
 // helper function for excalidraw, since it doesn't accept null values
-export function stripNulls(obj: any) {
-  const out: Record<string, any> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== null) {
-      out[k] = v;
+export function stripNulls(obj: unknown): any {
+  if (Array.isArray(obj)) return obj.map(stripNulls);
+  if (obj && typeof obj === "object") {
+    const result: Record<string, any> = {};
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      if (v !== null) result[k] = stripNulls(v);
     }
+    return result;
   }
-  return out;
+  return obj;
 }
 
 function toLabel(text: any) {
@@ -50,7 +52,10 @@ export function toSkeletons(
   for (const el of items) {
     if (el.type !== "text" || !el.containerId) continue;
     const container = byId.get(el.containerId);
-    if (container && (SHAPES.has(container.type) || container.type === "arrow")) {
+    if (
+      container &&
+      (SHAPES.has(container.type) || container.type === "arrow")
+    ) {
       container.label = toLabel(el);
       dropped.add(el.id);
     } else {
