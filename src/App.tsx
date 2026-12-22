@@ -36,8 +36,12 @@ export default function App() {
   const { messages, sendMessage, status } = useAgentChat({
     agent,
     onToolCall: async ({ toolCall, addToolOutput }) => {
-      // searchWeb runs on the server, so the client must not send it a result
-      if (toolCall.toolName === "searchWeb") return;
+      // These run on the server, so the client must not send them a result
+      if (
+        toolCall.toolName === "searchWeb" ||
+        toolCall.toolName === "searchKnowledge"
+      )
+        return;
       const api = exclalidrawAPIRef.current;
       if (!api) {
         addToolOutput({

@@ -1,32 +1,45 @@
-import {tool} from 'ai';
-import {z} from 'zod';
-import { getIndex } from '../rag/vector-store';
+import { tool } from "ai";
+import { z } from "zod";
+import { getIndex, type VectorEnv } from "../rag/vector-store";
 
-export function makeSearchKnowledge(env: any) {
-    return tool({
-        description: `Search the knowledge base for relevant information. Use this to answer questions about the corpus of documents. Returns a list of relevant documents with their content and metadata.`,
-        inputSchema: z.object({
-            query: z.string().describe('Natural language query to search the knowledge base for relevant information.'),
+// RAG tool: queries the Upstash Vector index for the top 3 most similar
+// corpus docs (see src/rag/embed.ts) and returns their text for the agent to
+// read before drawing. The full document text is stored on metadata.content
+// at embed time, because Upstash only echoes metadata back, not `data`.
 
-        }),
-        execute: async ({ query }) => {
-            try {
-                const index = getIndex(env);
-                const res = await index.query({
-                    data: query,
-                    topK: 3,
-                    includeMetadata: true,
-                })
-                return {
-                    results: res.map(r => ({
-                        source: r.metadata?.source ?? r.id,
-                        content: r.metadata?.content ?? ""
-                    }))
-                }
-            } catch (e: unknown) {
-                const message = e instanceof Error ? e.message : String(e);
-                return {error: `Error searching knowledge base: ${message}`}
-            }
-        }
-    })
+export function makeSearchKnowledge(env: VectorEnv) {
+  return tool({
+    description: `Search the private knowledge base for reference material on systems, processes, and topics the user might ask you to draw. Use this BEFORE drawing when the request touches a specific technical system, protocol, organizational structure, algorithm, or process where precise details matter. The corpus contains short reference docs the model may not have memorized accurately.
+
+Example: searchKnowledge({ query: "OAuth 2.0 authorization code flow with PKCE" })`,
+    inputSchema: z.object({
+      query: z
+        .string()
+        .describe("Natural language query describing what you need to know"),
+    }),
+    execute: async ({ query }) => {
+      try {
+        const index = getIndex(env);
+        const results = await index.query({
+          data: query,
+          topK: 3,
+          includeMetadata: true,
+        });
+        return {
+          results: results.map((r) => ({
+            source:
+              (r.metadata as { source?: string } | undefined)?.source ??
+              String(r.id),
+            content:
+              (r.metadata as { content?: string } | undefined)?.content ?? "",
+            score: r.score,
+          })),
+        };
+      } catch (err) {
+        return {
+          error: `Knowledge search failed: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    },
+  });
 }

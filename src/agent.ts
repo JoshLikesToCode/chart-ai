@@ -6,6 +6,8 @@ import { streamAgent } from "./agent-core";
 interface ENV {
   OPENAI_API_KEY: string;
   TAVILY_API_KEY: string;
+  UPSTASH_VECTOR_REST_URL: string;
+  UPSTASH_VECTOR_REST_TOKEN: string;
 }
 
 // type CanvasStatePart = { type: "data-canvas-state"; data: { elements: any[] } };

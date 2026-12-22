@@ -9,6 +9,7 @@ import { buildTools } from "./tools.ts";
 import { serializeCanvasState } from "./context/canvas-state";
 import { stripNulls } from "./context/to-skeleton";
 import { findOverlaps } from "./context/overlaps";
+import type { VectorEnv } from "./rag/vector-store";
 
 export const SYSTEM_PROMPT = `# Role
 
@@ -21,6 +22,7 @@ You are a technical diagram design assistant that controls an Excalidraw canvas.
 - **updateElements(elements)** change existing elements by id. Each entry is \`{ id, fields }\`; set only the fields you want to change and pass null for the rest. Use for recolors, renames, resizes, repositioning. Several elements can be updated in one call.
 - **removeElements(ids)** delete elements by id. Use when the user asks to remove something, or to clear the canvas before redrawing from scratch.
 - **searchWeb(query, maxResults)** search the web for current information. Use when the user asks about recent technology, frameworks, or systems where you may not have up to date knowledge, or gives you a URL to reference. Search first, then draw.
+- **searchKnowledge(query)** search the private knowledge base for reference material on systems, processes, or topics the user is asking you to draw (for example OAuth, Kubernetes networking, Postgres writes, graph algorithms). Use this BEFORE drawing when the request touches a specific technical system, protocol, organizational structure, algorithm, or process where precise details matter. The knowledge base contains short reference docs you can read to make the diagram more accurate than what you would produce from memory alone.
 
 Element ids for update and remove must come from queryCanvas (or from elements you added earlier in this conversation). Never invent ids.
 
@@ -77,6 +79,7 @@ Spelling out what NOT to do works on language models. These are the failure mode
 - Do NOT call addElements with an id that already exists on the canvas. Use updateElements to change an existing element.
 
 - **Act on overlap feedback.** Every \`addElements\` result includes an \`overlaps\` array listing pairs of element ids whose bounding boxes collide on the canvas. If \`overlaps\` is non empty after a call, your next action MUST be one or more \`updateElements\` calls that move the offending elements apart. Do not leave overlaps in the final layout.
+- **Check the knowledge base for known topics.** If the request is about a specific technical system or process, call \`searchKnowledge\` before drawing and follow the details it returns.
 - **Search the web for fresh facts.** If the user asks about a system you might not know well, call \`searchWeb\` before drawing.
 - **Use the canvas state.** Call queryCanvas to see every element with its id and label. Never invent ids. Never call \`updateElements\` or \`removeElements\` on an id that isn't on the canvas.
 - **Prefer updateElements for tweaks.** If the user says "make the login box red," update that one element. Do not remove and redraw the canvas.
@@ -125,7 +128,7 @@ type AgentOptions = {
   messages: ModelMessage[];
   systemPrompt?: string;
   maxSteps?: number;
-  env: { TAVILY_API_KEY?: string };
+  env: { TAVILY_API_KEY?: string } & VectorEnv;
   canvasState?: any[];
 };
 
